@@ -34,11 +34,14 @@ func (b *Builder) Build(zoneID string, dynamic ...string) ([]string, error) {
 	if !ok {
 		return nil, fmt.Errorf("zone %s has no permit template", zoneID)
 	}
-	conditions := template
+	// Compose a fresh condition set from the immutable static template plus the
+	// caller's dynamic conditions. The template must never be mutated: writing
+	// dynamic material (door IDs, filter state) back into it leaks stale
+	// conditions across evaluations and, once re-enable order changes, into the
+	// wrong zone's permit decision.
+	conditions := make([]string, 0, len(template)+len(dynamic))
+	conditions = append(conditions, template...)
 	conditions = append(conditions, dynamic...)
-	b.mu.Lock()
-	b.templates[zoneID] = conditions
-	b.mu.Unlock()
 	sort.Strings(conditions)
 	return conditions, nil
 }
