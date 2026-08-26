@@ -46,21 +46,13 @@ func (c *Coordinator) RunAttempts(ctx context.Context, attempts int) error {
 			return ctx.Err()
 		default:
 		}
-		connection, err := c.connector.Connect(ctx)
-		if err != nil {
-			last = fmt.Errorf("connect sensor gateway: %w", err)
-		} else {
-			defer connection.Close()
-			readErr := connection.Read(ctx)
-			if readErr == nil {
-				return nil
-			}
-			if readErr != io.EOF {
-				last = fmt.Errorf("read sensor gateway: %w", readErr)
-			} else {
-				last = readErr
-			}
-		}
+		// Run each attempt in its own scope so the connection is closed as
+		// soon as the attempt ends, not deferred until the whole reconnect
+		// loop returns. Otherwise every dropped/reconnected connection
+		// leaks its file descriptor, eventually causing "too many open
+		// files" across the gateway receive loop.
+		last = c.runAttempt(ctx)
+
 		if last == nil {
 			return nil
 		}
@@ -75,6 +67,30 @@ func (c *Coordinator) RunAttempts(ctx context.Context, attempts int) error {
 		}
 	}
 	return fmt.Errorf("sensor receiver exhausted %d attempts: %w", attempts, last)
+}
+
+// runAttempt performs a single connect/read cycle and guarantees the
+// connection is released before returning, independent of how RunAttempts
+// iterates. A nil error signals a successful read and a non-nil error
+// carries the connect, read, or EOF result for the caller to report.
+func (c *Coordinator) runAttempt(ctx context.Context) error {
+	connection, err := c.connector.Connect(ctx)
+	if err != nil {
+		return fmt.Errorf("connect sensor gateway: %w", err)
+	}
+	// Close runs the moment this attempt ends; it cannot be deferred to
+	// RunAttempts because a defer there only fires once the whole loop
+	// returns, leaking one fd per reconnect until exhaustion.
+	defer connection.Close()
+
+	readErr := connection.Read(ctx)
+	if readErr == nil {
+		return nil
+	}
+	if readErr != io.EOF {
+		return fmt.Errorf("read sensor gateway: %w", readErr)
+	}
+	return readErr
 }
 
 func (c *Coordinator) ObservedAt() time.Time {
