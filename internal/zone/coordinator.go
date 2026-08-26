@@ -50,6 +50,16 @@ func DecodeTopology(reader io.Reader) (Topology, error) {
 	if err := decoder.Decode(&topology); err != nil {
 		return Topology{}, fmt.Errorf("decode zone topology: %w", err)
 	}
+	// A topology document must be a single, self-contained JSON object.
+	// json.Decoder.Decode reads exactly one top-level value and stops, so
+	// without this check a corrupted fragment appended after the first
+	// object would be silently dropped and the first object (which may hold
+	// only part of the lab, e.g. a single suite) would be treated as the
+	// complete configuration while the service still reports ready.
+	var extra json.RawMessage
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return Topology{}, fmt.Errorf("zone topology must be a single object: trailing data after top-level value")
+	}
 	if err := topology.Validate(); err != nil {
 		return Topology{}, err
 	}
