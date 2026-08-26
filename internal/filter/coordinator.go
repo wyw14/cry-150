@@ -33,11 +33,18 @@ func (c *Coordinator) RunAlerts(ctx context.Context, sources ...FailureSource) <
 		source := source
 		go func() {
 			defer producers.Done()
-			defer close(alerts)
 			source(ctx, alerts)
 		}()
 	}
-	go producers.Wait()
+	// Close the shared alerts stream exactly once, after every producer has
+	// exited. Closing inside each producer would race against the others and
+	// panic with "close of closed channel" when multiple sources (e.g. a
+	// differential overlimit coinciding with a probe disconnect) finish near
+	// simultaneously.
+	go func() {
+		producers.Wait()
+		close(alerts)
+	}()
 	return alerts
 }
 
