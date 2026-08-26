@@ -1,0 +1,10 @@
+.git
+.claude
+.verification-cache
+evidence
+runner
+staging
+workspaces
+private_oracles
+*.jsonl
+*.log
